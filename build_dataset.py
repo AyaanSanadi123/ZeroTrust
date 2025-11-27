@@ -1,87 +1,113 @@
+# build_dataset.py
+
 import os
 import csv
-from scapy.all import PcapReader
-
+import json
+from scapy.utils import PcapReader
 from src.capture.window_manager import WindowManager
+from src.rules.rules import RuleEngine
+from src.stateful.stateful_engine import StatefulEngine
+
+PCAP_DIR = "data/pcaps"
+OUT_DIR = "data/dataset"
+
+os.makedirs(OUT_DIR, exist_ok=True)
+
+WINDOW_SIZE = 30
+
+CSV_FIELDS = [
+    "mac", "packets", "bytes", "avg_pkt_size",
+    "tcp", "udp", "icmp", "arp",
+    "unique_src_ips", "ip_change_count",
+    "unique_dest_ips", "dest_port_entropy",
+    "syn_count", "ack_count",
+    "flow_count",
+    "dns_query_count", "dns_unique_domains",
+    "ttl_std",
+    "label", "reasons", "extras"
+]
+
+def normalize_row(row):
+    out = {}
+    for f in CSV_FIELDS:
+        if f == "reasons":
+            r = row.get("reasons")
+            out["reasons"] = ";".join(r) if isinstance(r, list) else ""
+        elif f == "extras":
+            extra = {k: v for k, v in row.items() if k not in CSV_FIELDS}
+            out["extras"] = json.dumps(extra) if extra else ""
+        else:
+            out[f] = row.get(f, "")
+    return out
 
 
-PCAP_DIR = "data/pcaps"          # folder where your pcaps are stored
-OUTPUT_CSV = "data/baseline.csv" # output dataset
-WINDOW_SIZE = 30                 # 30-second windows
+def process_pcap(pcap_path, benign_writer, malicious_writer, rule_engine, stateful_engine, wm):
+    print(f"[+] Processing {pcap_path}")
+    reader = PcapReader(pcap_path)
 
+    for pkt in reader:
+        rows = wm.add_packet(pkt)
+        if not rows:
+            continue
 
-def process_pcap(pcap_path, csv_writer):
-    print(f"\n[+] Processing {pcap_path} ...")
+        for row in rows:
+            print("\n[DEBUG ROW FROM WINDOW]")
+            print(row)
+            mac = row["mac"]
 
-    wm = WindowManager(window_size=WINDOW_SIZE)
-    packet_count = 0
+            # 1 — Stateless check
+            s_status, s_reasons = rule_engine.evaluate(row)
+            if s_status != "OK":
+                row["label"] = "malicious"
+                row["reasons"] = s_reasons
+                malicious_writer.writerow(normalize_row(row))
+                continue
 
-    try:
-        for pkt in PcapReader(pcap_path):
-            rows = wm.add_packet(pkt)
+            # 2 — Stateful check
+            st_status, st_reasons = stateful_engine.add_and_evaluate(mac, row)
+            if st_status != "OK":
+                row["label"] = "malicious"
+                row["reasons"] = st_reasons
+                malicious_writer.writerow(normalize_row(row))
+                continue
 
-            # If a window completed → write its rows
-            if rows:
-                for r in rows:
-                    csv_writer.writerow(r.values())
+            # BENIGN ROW
+            row["label"] = "benign"
+            row["reasons"] = []
+            benign_writer.writerow(normalize_row(row))
 
-            packet_count += 1
-
-            # Progress indicator every 50k packets
-            if packet_count % 50000 == 0:
-                print(f"  Processed {packet_count:,} packets...")
-    except Exception as e:
-        print(f"[!] Error while reading {pcap_path}: {e}")
-
-    # Write leftover (final partial window)
-    final_rows = wm.flush()
-    for r in final_rows:
-        csv_writer.writerow(r.values())
-
-    print(f"[✓] Finished {pcap_path} — total packets: {packet_count:,}")
-
-
-def ensure_folders():
-    os.makedirs("data", exist_ok=True)
-    os.makedirs("data/pcaps", exist_ok=True)
+    reader.close()
 
 
 def main():
-    ensure_folders()
+    rule_engine = RuleEngine()
+    stateful_engine = StatefulEngine()
+    wm = WindowManager(window_size=WINDOW_SIZE)
 
-    pcap_files = [f for f in os.listdir(PCAP_DIR) if f.endswith(".pcap")]
+    benign_file = open(os.path.join(OUT_DIR, "benign.csv"), "w", newline="")
+    malicious_file = open(os.path.join(OUT_DIR, "malicious.csv"), "w", newline="")
 
-    if not pcap_files:
-        print("[-] No PCAP files found in data/pcaps/")
-        return
+    benign_writer = csv.DictWriter(benign_file, fieldnames=CSV_FIELDS)
+    malicious_writer = csv.DictWriter(malicious_file, fieldnames=CSV_FIELDS)
 
-    print("[+] Found PCAP files:", pcap_files)
+    benign_writer.writeheader()
+    malicious_writer.writeheader()
 
-    # Open CSV file and write header
-    with open(OUTPUT_CSV, "w", newline="") as f:
-        writer = csv.writer(f)
+    pcaps = [p for p in os.listdir(PCAP_DIR) if p.endswith(".pcap")]
+    print("[+] PCAPs found:", pcaps)
 
-        # Header — must match FeatureWindow.compute_features()
-        writer.writerow([
-            "timestamp_start",
-            "mac",
-            "packets",
-            "bytes",
-            "tcp",
-            "udp",
-            "icmp",
-            "arp",
-            "unique_dest_ips",
-            "ttl_std",
-            "syn_count",
-            "ack_count"
-        ])
+    for p in pcaps:
+        process_pcap(
+            os.path.join(PCAP_DIR, p),
+            benign_writer,
+            malicious_writer,
+            rule_engine,
+            stateful_engine,
+            wm,
+        )
 
-        # Process each PCAP file
-        for pcap in pcap_files:
-            process_pcap(os.path.join(PCAP_DIR, pcap), writer)
-
-    print("\n[✓] Dataset saved →", OUTPUT_CSV)
+    benign_file.close()
+    malicious_file.close()
 
 
 if __name__ == "__main__":
