@@ -16,7 +16,7 @@ def entropy(values):
 class FeatureWindow:
     """
     Aggregates features per MAC address over a fixed window of packets.
-    This converts raw packets into numerical feature vectors suitable for ML.
+    Updated to include High-Signal Features: Jitter, Variance, and Ratios.
     """
 
     def __init__(self):
@@ -51,6 +51,11 @@ class FeatureWindow:
 
             # Flow tuples
             "flows": set(),
+            
+            # --- NEW: Storage for High-Signal Features ---
+            "pkt_sizes": [],       # To calc Variance
+            "iats": [],            # To calc Jitter (Inter-Arrival Time)
+            "last_pkt_time": None, # To track time gaps
         })
 
     # -----------------------------------------------------------------------
@@ -58,7 +63,8 @@ class FeatureWindow:
     def process_packet(self, pkt):
         """Process a single packet and update feature counters."""
 
-        # Must have Ethernet + IP
+        # NOTE: Original code filtered strict IP here. 
+        # Ideally, we should allow ARP, but for your TCP attack, this is fine.
         if not pkt.haslayer(IP):
             return
 
@@ -66,6 +72,23 @@ class FeatureWindow:
         dev = self.devices[src_mac]
 
         ip = pkt[IP]
+        
+        # --- NEW: Capture High-Signal Data ---
+        # 1. Packet Size Variance
+        dev["pkt_sizes"].append(len(pkt))
+
+        # 2. Jitter (Inter-Arrival Time)
+        try:
+            current_time = float(pkt.time)
+            if dev["last_pkt_time"] is not None:
+                iat = current_time - dev["last_pkt_time"]
+                # Filter out duplicate timestamps (common in fast captures)
+                if iat > 0:
+                    dev["iats"].append(iat)
+            dev["last_pkt_time"] = current_time
+        except:
+            pass
+        # -------------------------------------
 
         # ---------- Basic Counters ----------
         dev["packets"] += 1
@@ -140,6 +163,19 @@ class FeatureWindow:
             avg_pkt_size = (d["bytes"] / d["packets"]) if d["packets"] > 0 else 0
             port_entropy = entropy(d["dest_ports"])
             flow_count = len(d["flows"])
+            
+            # --- NEW: Calculate the High-Signal Features ---
+            # 1. Packet Size Variance (std deviation)
+            pkt_size_std = np.std(d["pkt_sizes"]) if d["pkt_sizes"] else 0
+            
+            # 2. Jitter (IAT std deviation)
+            iat_std = np.std(d["iats"]) if d["iats"] else 0
+            
+            # 3. Ratios (Avoid div by zero)
+            syn_ack_ratio = d["syn_count"] / (d["ack_count"] + 1)
+            udp_ratio = d["udp"] / (d["tcp"] + 1)
+            bytes_per_pkt = d["bytes"] / d["packets"] if d["packets"] > 0 else 0
+            # -----------------------------------------------
 
             row = {
                 "mac": mac,
@@ -148,6 +184,14 @@ class FeatureWindow:
                 "packets": d["packets"],
                 "bytes": d["bytes"],
                 "avg_pkt_size": avg_pkt_size,
+
+                # --- NEW KEYS MATCHING CSV_FIELDS ---
+                "bytes_per_pkt": bytes_per_pkt,
+                "pkt_size_std": pkt_size_std,
+                "udp_ratio": udp_ratio,
+                "iat_std": iat_std,
+                "syn_ack_ratio": syn_ack_ratio,
+                # ------------------------------------
 
                 # Protocol mix
                 "tcp": d["tcp"],
