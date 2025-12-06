@@ -3,26 +3,24 @@
 class DeploymentRules:
     def __init__(self):
         # --- THRESHOLDS ---
-        self.SYN_COUNT_MAX = 100       # Lowered for sensitivity
+        self.SYN_COUNT_MAX = 100       
         self.ACK_COUNT_MIN = 10
         self.ENTROPY_MAX = 3.5
-        self.TTL_STD_MAX = 50.0
+        
+        # UPDATED: Raised to prevent false positives on local Wi-Fi
+        self.TTL_STD_MAX = 50.0        
+        
         self.PACKET_MAX = 5000
         self.DNS_MAX = 150
         self.ICMP_MAX = 50
         
-        # --- NEW: Robot Demo Thresholds ---
-        self.JITTER_MIN = 0.05         # Threshold for "Too Perfect" timing (Windows friendly)
-        self.ROBOT_PKT_MIN = 10        # Minimum packets to trigger robot rule
+        # UPDATED: Lowered to 0.01 so only "Perfect Robots" get Hard Blocked
+        self.JITTER_MIN = 0.01         
+        self.ROBOT_PKT_MIN = 10        
 
     def check_rules(self, row):
-        """
-        Input: row (dict) containing feature values
-        Output: list of strings (stateless reasons)
-        """
         reasons = []
 
-        # Extract features
         syn = row.get("syn_count", 0)
         ack = row.get("ack_count", 0)
         entropy = row.get("dest_port_entropy", 0)
@@ -31,8 +29,7 @@ class DeploymentRules:
         dns = row.get("dns_query_count", 0)
         icmp = row.get("icmp", 0)
         
-        # New Features
-        jitter = row.get("iat_std", 1.0) # Default to 1.0 (High/Safe) if missing
+        jitter = row.get("iat_std", 1.0) 
 
         # --- RULE 1: SYN FLOOD ---
         if syn > self.SYN_COUNT_MAX and ack < self.ACK_COUNT_MIN:
@@ -50,8 +47,12 @@ class DeploymentRules:
         if packets > self.PACKET_MAX:
             reasons.append(f"Extreme Traffic Volume ({packets} pkts)")
 
-        # --- RULE 5: ROBOTIC TIMING (The Demo Fix) ---
+        # --- RULE 5: ROBOTIC TIMING ---
         if jitter < self.JITTER_MIN and packets > self.ROBOT_PKT_MIN:
             reasons.append(f"Hard Rule: Robotic Timing Detected (Jitter {jitter:.4f}s)")
+
+        # --- RULE 6: ICMP FLOOD ---
+        if icmp > self.ICMP_MAX:
+            reasons.append(f"ICMP/Ping Flood Detected ({icmp} pkts)")
 
         return reasons

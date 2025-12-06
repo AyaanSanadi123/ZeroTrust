@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link"; // <--- For Navigation
+import Link from "next/link"; 
 import { Card, CardContent } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ShieldAlert, Unlock, ShieldCheck, ArrowLeft } from "lucide-react";
+import { REFRESH_RATE, API_BASE } from "@/lib/config";
+
 
 interface BlockedEntry {
   mac: string;
@@ -20,32 +22,29 @@ export default function BlockedPage() {
   const [loading, setLoading] = useState(true);
 
   const fetchBlocked = async () => {
-    try {
-        const res = await fetch("http://localhost:8000/api/blocked");
-        if (!res.ok) throw new Error("Failed to fetch");
-        const data = await res.json();
-        setBlocked(data);
+   try {
+        const res = await fetch(`${API_BASE}/blocked`);
+        if (res.ok) setBlocked(await res.json());
     } catch(e) { 
         console.error("API Error", e); 
-    } finally {
-        setLoading(false);
     }
   };
 
   useEffect(() => {
     fetchBlocked();
+    const interval = setInterval(fetchBlocked, REFRESH_RATE); // 0.5s Loop
+    return () => clearInterval(interval);
   }, []);
 
   const handleUnblock = async (mac: string) => {
-      // Optimistic UI Update: Remove immediately
-      setBlocked(prev => prev.filter(device => device.mac !== mac));
-      
       try {
-          await fetch("http://localhost:8000/api/unblock", {
+          await fetch(`${API_BASE}/unblock`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ mac: mac })
+              body: JSON.stringify({ mac })
           });
+          // Instant UI update (don't wait for fetch)
+          setBlocked(prev => prev.filter(d => d.mac !== mac));
       } catch (e) {
           console.error("Unblock failed", e);
       }

@@ -6,7 +6,7 @@ from scapy.all import sniff, conf
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 # Import your actual production feature extractor
-from packet_features import FeatureWindow
+from packet_features import PacketFeatureExtractor
 
 def run_test():
     print("=========================================")
@@ -15,7 +15,7 @@ def run_test():
     print("=========================================")
 
     # Initialize your feature extractor
-    window = FeatureWindow()
+    window = PacketFeatureExtractor()
 
     try:
         while True:
