@@ -200,11 +200,11 @@ export default function DashboardPage() {
                                 <div className="h-1.5 w-24 bg-slate-800 rounded-full overflow-hidden">
                                     <div 
                                         className={`h-full rounded-full transition-all duration-500 ${device.score < 0 ? "bg-orange-500" : "bg-emerald-500"}`}
-                                        style={{ width: `${Math.min(Math.abs(device.score) * 100, 100)}%` }}
+                                        style={{ width: `${Math.min(Math.abs(device.score || 0) * 100, 100)}%` }}
                                     />
                                 </div>
                                 <span className={`font-mono text-xs font-bold ${device.score < 0 ? "text-orange-400" : "text-emerald-400"}`}>
-                                    {device.score.toFixed(3)}
+                                    {(device.score || 0).toFixed(3)}
                                 </span>
                             </div>
                           </TableCell>

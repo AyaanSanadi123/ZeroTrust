@@ -26,12 +26,38 @@ INTERFACE = r"\Device\NPF_{2535303F-0608-4EBA-B742-A327A30AD2F9}"
 API_BASE = "http://localhost:8000/api"
 HEARTBEAT_URL = f"{API_BASE}/heartbeat"
 BLOCK_URL = f"{API_BASE}/block"
+CONFIG_URL = f"{API_BASE}/config" 
 
-# --- NEW: BLOCKING FUNCTION ---
+# --- DEFAULT SETTINGS (Fallback) ---
+current_settings = {
+    "ai_threshold": 0.15,      # Default sensitivity
+    "enable_hard_rules": True  # Default ON
+}
+
+def sync_settings(detector):
+    """
+    Fetches the latest settings from the UI/Backend and updates the Engine.
+    """
+    global current_settings
+    try:
+        resp = requests.get(CONFIG_URL, timeout=0.2)
+        if resp.status_code == 200:
+            new_settings = resp.json()
+            
+            # Update Global State
+            current_settings.update(new_settings)
+            
+            # Apply to Detector Engine
+            detector.threshold = float(current_settings["ai_threshold"])
+            
+            # Optional: Print only on change (to avoid spam)
+            # print(f"   [⚙️] Synced Settings: Threshold={detector.threshold}, Rules={current_settings['enable_hard_rules']}")
+            
+    except:
+        # If backend config route isn't ready, just keep using defaults
+        pass
+
 def trigger_official_block(mac, ip, reason):
-    """
-    Sends a request to the FastAPI Backend to persist the ban.
-    """
     print(f"   [⚡] Sending Block Request to {BLOCK_URL}...")
     try:
         resp = requests.post(BLOCK_URL, json={
@@ -44,10 +70,7 @@ def trigger_official_block(mac, ip, reason):
         if resp.status_code == 200:
             print("   [✅] Block Success: UI Updated.")
             return True
-        else:
-            print(f"   [❌] Block Failed: API returned {resp.status_code}")
-            return False
-            
+        return False
     except Exception as e:
         print(f"   [❌] Block Connection Error: {e}")
         return False
@@ -56,6 +79,7 @@ def run_live_system():
     print("=========================================")
     print("   ZERO TRUST AI - ACTIVE DEFENSE SYSTEM  ")
     print(f"   (REAL TRAFFIC MODE - {WINDOW_SIZE}s WINDOW)        ")
+    print(f"   (UI CONNECTED TO: {API_BASE})        ")
     print("=========================================")
 
     try:
@@ -70,12 +94,14 @@ def run_live_system():
         print(f"[!] Initialization Error: {e}")
         return
 
-    # Cache to prevent spamming the API
     blocked_cache = set() 
 
     try:
         while True:
-            print(f"\n⏳ Sniffing packets for {WINDOW_SIZE} seconds...", end="", flush=True)
+            # 1. SYNC SETTINGS (Live Tuning)
+            sync_settings(detector)
+            
+            print(f"\n⏳ Sniffing packets for {WINDOW_SIZE}s (Thresh: {detector.threshold})...", end="", flush=True)
             
             extractor.reset()
             packets = sniff(timeout=WINDOW_SIZE, iface=INTERFACE)
@@ -101,14 +127,18 @@ def run_live_system():
                 mac = row.get('mac', 'Unknown')
                 ip = row.get('ip', 'Unknown') 
                 
-                # 1. Rules
-                rule_reasons = rules_engine.check_rules(row)
-                is_rule_anomaly = len(rule_reasons) > 0
+                # --- 2. CHECK HARD RULES (If Enabled in Settings) ---
+                if current_settings["enable_hard_rules"]:
+                    rule_reasons = rules_engine.check_rules(row)
+                    is_rule_anomaly = len(rule_reasons) > 0
+                else:
+                    rule_reasons = []
+                    is_rule_anomaly = False
                 
-                # 2. AI
+                # --- 3. CHECK AI MODEL (Uses Dynamic Threshold) ---
                 is_ai_anomaly, score, ai_reasons = detector.predict(row)
                 
-                # 3. Combine
+                # --- 4. COMBINE DECISIONS ---
                 is_anomaly = is_rule_anomaly or is_ai_anomaly
                 
                 ui_status = "OK"
@@ -127,20 +157,17 @@ def run_live_system():
 
                     reason_text = " | ".join(final_reasons)
                     
-                    # --- 4. AUTO-BLOCK LOGIC (NEW) ---
-                    # If score is very bad OR it broke a hard rule -> BLOCK IT
-                    if score < -0.1 or is_rule_anomaly:
+                    # BLOCKING LOGIC
+                    # If score is very bad (<-0.2) OR a Hard Rule was broken -> BLOCK
+                    if score < -0.2 or is_rule_anomaly:
                         ui_status = "Blocked"
-                        
-                        # Only send the DB request once per session
                         if mac not in blocked_cache:
                             success = trigger_official_block(mac, ip, reason_text)
-                            if success: 
-                                blocked_cache.add(mac)
+                            if success: blocked_cache.add(mac)
                     else:
                         ui_status = "Suspicious"
 
-                # 5. LIVE HEARTBEAT (Updates Map)
+                # SEND HEARTBEAT
                 try:
                     requests.post(HEARTBEAT_URL, json={
                         "mac": mac,
@@ -152,7 +179,7 @@ def run_live_system():
                 except:
                     pass
 
-                # 6. TERMINAL ALERT
+                # TERMINAL ALERT
                 if is_anomaly:
                     timestamp = time.strftime("%H:%M:%S")
                     print(f"\n   [{timestamp}] 🚫 {ui_status.upper()}: {mac} ({ip})")

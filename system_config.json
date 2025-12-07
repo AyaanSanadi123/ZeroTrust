@@ -1,0 +1,5 @@
+{
+    "ai_threshold": 0.15,
+    "enable_hard_rules": true,
+    "log_retention_days": 7
+}

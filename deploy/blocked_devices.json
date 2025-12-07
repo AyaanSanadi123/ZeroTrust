@@ -1,1 +1,8 @@
-[]
+[
+  {
+    "mac": "6c:5a:b0:5f:74:b2",
+    "ip": "Unknown",
+    "reason": "[RULE] Unstable TTL (66.47) - Possible IP Spoofing",
+    "ts": 1765084000.0750494
+  }
+]
